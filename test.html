@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>ESP32 Oscilloscope</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #1a1a1a;
+            color: #ffffff;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+        h1 {
+            text-align: center;
+            color: #00ff00;
+            margin-bottom: 30px;
+        }
+        .oscilloscope-container {
+            background-color: #000000;
+            border: 2px solid #00ff00;
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 20px;
+            position: relative;
+        }
+        #oscilloscope {
+            width: 100%;
+            height: 400px;
+            background-color: #001100;
+            border: 1px solid #00ff00;
+            display: block;
+        }
+        .controls {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+        .control-group {
+            background-color: #2a2a2a;
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid #444;
+        }
+        .control-group h3 {
+            margin-top: 0;
+            color: #00ff00;
+            font-size: 14px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-size: 12px;
+            color: #cccccc;
+        }
+        input[type="range"] {
+            width: 100%;
+            margin-bottom: 10px;
+        }
+        .value-display {
+            font-size: 12px;
+            color: #ffff00;
+            font-weight: bold;
+        }
+        .measurements {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 10px;
+        }
+        .measurement {
+            background-color: #2a2a2a;
+            padding: 10px;
+            border-radius: 5px;
+            text-align: center;
+            border: 1px solid #444;
+        }
+        .measurement-label {
+            font-size: 12px;
+            color: #cccccc;
+            margin-bottom: 5px;
+        }
+        .measurement-value {
+            font-size: 16px;
+            font-weight: bold;
+            color: #00ff00;
+        }
+        .grid-lines {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            right: 20px;
+            bottom: 20px;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>ESP32 Oscilloscope Numérique</h1>
+        
+        <div class="oscilloscope-container">
+            <canvas id="oscilloscope" width="800" height="400"></canvas>
+        </div>
+        
+        <div class="controls">
+            <div class="control-group">
+                <h3>Calibre Vertical</h3>
+                <label for="voltageScale">Volts/Div:</label>
+                <input type="range" id="voltageScale" min="1" max="10" value="5" step="0.5">
+                <div class="value-display" id="voltageScaleValue">5.0 V/div</div>
+            </div>
+            
+            <div class="control-group">
+                <h3>Base de Temps</h3>
+                <label for="timeBase">Temps/Div:</label>
+                <input type="range" id="timeBase" min="10" max="1000" value="100" step="10">
+                <div class="value-display" id="timeBaseValue">100 ms/div</div>
+            </div>
+            
+            <div class="control-group">
+                <h3>Échantillonnage</h3>
+                <label for="sampleRate">Fréquence (Hz):</label>
+                <input type="range" id="sampleRate" min="100" max="5000" value="1000" step="100">
+                <div class="value-display" id="sampleRateValue">1000 Hz</div>
+            </div>
+        </div>
+        
+        <div class="measurements">
+            <div class="measurement">
+                <div class="measurement-label">Tension RMS</div>
+                <div class="measurement-value" id="rmsVoltage">0.00 V</div>
+            </div>
+            <div class="measurement">
+                <div class="measurement-label">Tension Max</div>
+                <div class="measurement-value" id="maxVoltage">0.00 V</div>
+            </div>
+            <div class="measurement">
+                <div class="measurement-label">Tension Min</div>
+                <div class="measurement-value" id="minVoltage">0.00 V</div>
+            </div>
+            <div class="measurement">
+                <div class="measurement-label">Pic-à-Pic</div>
+                <div class="measurement-value" id="peakToPeak">0.00 V</div>
+            </div>
+            <div class="measurement">
+                <div class="measurement-label">Fréquence</div>
+                <div class="measurement-value" id="frequency">0.00 Hz</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('oscilloscope');
+        const ctx = canvas.getContext('2d');
+        
+        let voltageScale = 5.0;
+        let timeBase = 100;
+        let sampleRate = 1000;
+        let voltageData = [];
+        
+        // Configuration du canvas
+        canvas.width = canvas.offsetWidth;
+        canvas.height = canvas.offsetHeight;
+        
+        // Gestion des contrôles
+        document.getElementById('voltageScale').addEventListener('input', function() {
+            voltageScale = parseFloat(this.value);
+            document.getElementById('voltageScaleValue').textContent = voltageScale.toFixed(1) + ' V/div';
+            updateSettings();
+        });
+        
+        document.getElementById('timeBase').addEventListener('input', function() {
+            timeBase = parseInt(this.value);
+            document.getElementById('timeBaseValue').textContent = timeBase + ' ms/div';
+            updateSettings();
+        });
+        
+        document.getElementById('sampleRate').addEventListener('input', function() {
+            sampleRate = parseInt(this.value);
+            document.getElementById('sampleRateValue').textContent = sampleRate + ' Hz';
+            updateSettings();
+        });
+        
+        function updateSettings() {
+            fetch('/settings', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                    voltageScale: voltageScale,
+                    timeBase: timeBase,
+                    sampleRate: sampleRate
+                })
+            });
+        }
+        
+        function drawGrid() {
+            ctx.strokeStyle = '#003300';
+            ctx.lineWidth = 1;
+            
+            // Lignes verticales
+            for (let x = 0; x <= canvas.width; x += canvas.width / 10) {
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, canvas.height);
+                ctx.stroke();
+            }
+            
+            // Lignes horizontales
+            for (let y = 0; y <= canvas.height; y += canvas.height / 8) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(canvas.width, y);
+                ctx.stroke();
+            }
+            
+            // Axes principaux
+            ctx.strokeStyle = '#006600';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(0, canvas.height / 2);
+            ctx.lineTo(canvas.width, canvas.height / 2);
+            ctx.stroke();
+            
+            ctx.beginPath();
+            ctx.moveTo(canvas.width / 2, 0);
+            ctx.lineTo(canvas.width / 2, canvas.height);
+            ctx.stroke();
+        }
+        
+        function drawWaveform() {
+            if (voltageData.length < 2) return;
+            
+            ctx.strokeStyle = '#00ff00';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            
+            const xStep = canvas.width / voltageData.length;
+            const yCenter = canvas.height / 2;
+            const yScale = canvas.height / (voltageScale * 2);
+            
+            for (let i = 0; i < voltageData.length; i++) {
+                const x = i * xStep;
+                const y = yCenter - (voltageData[i] * yScale);
+                
+                if (i === 0) {
+                    ctx.moveTo(x, y);
+                } else {
+                    ctx.lineTo(x, y);
+                }
+            }
+            
+            ctx.stroke();
+        }
+        
+        function updateDisplay() {
+            // Effacer le canvas
+            ctx.fillStyle = '#001100';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // Dessiner la grille
+            drawGrid();
+            
+            // Dessiner la forme d'onde
+            drawWaveform();
+        }
+        
+        function updateMeasurements(data) {
+            document.getElementById('rmsVoltage').textContent = data.rms.toFixed(2) + ' V';
+            document.getElementById('maxVoltage').textContent = data.max.toFixed(2) + ' V';
+            document.getElementById('minVoltage').textContent = data.min.toFixed(2) + ' V';
+            document.getElementById('peakToPeak').textContent = data.peakToPeak.toFixed(2) + ' V';
+            document.getElementById('frequency').textContent = data.frequency.toFixed(2) + ' Hz';
+        }
+        
+        function fetchData() {
+            fetch('/data')
+                .then(response => response.json())
+                .then(data => {
+                    voltageData = data.voltage;
+                    updateMeasurements(data);
+                    updateDisplay();
+                });
+        }
+        
+        // Mise à jour toutes les 100ms
+        setInterval(fetchData, 100);
+        
+        // Redimensionner le canvas si la fenêtre change
+        window.addEventListener('resize', function() {
+            canvas.width = canvas.offsetWidth;
+            canvas.height = canvas.offsetHeight;
+            updateDisplay();
+        });
+        
+        // Première mise à jour
+        fetchData();
+    </script>
+</body>
+</html>
